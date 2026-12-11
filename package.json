@@ -1,0 +1,11 @@
+{
+  "name": "albummer-ha",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "inventory": "node inventory.mjs",
+    "test": "node --test"
+  }
+}
