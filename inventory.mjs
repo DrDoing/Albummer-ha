@@ -43,7 +43,7 @@ async function* files(directory) {
   }
 }
 
-async function fingerprint(file) {
+export async function fingerprint(file) {
   const handle = await open(file, 'r');
   try {
     const before = await handle.stat({ bigint: true });
@@ -95,7 +95,7 @@ export async function inventory(source, database, prefer) {
         throw new Error('Diese Datenbank gehört zu einem anderen Quellordner.');
       }
     }
-    db.exec('DELETE FROM occurrence; DELETE FROM content;');
+    db.exec('DELETE FROM occurrence;');
     const addContent = db.prepare('INSERT INTO content VALUES (?, ?) ON CONFLICT(sha256) DO NOTHING');
     const addPath = db.prepare('INSERT INTO occurrence VALUES (?, ?, ?, ?, ?, ?)');
     for await (const file of files(root)) {
@@ -105,6 +105,7 @@ export async function inventory(source, database, prefer) {
       addContent.run(hash, bytes);
       addPath.run(rel, hash, Number(Boolean(prefer && rel.startsWith(prefer + '/'))), dir, name, ext.toLowerCase());
     }
+    db.exec('DELETE FROM content WHERE NOT EXISTS (SELECT 1 FROM occurrence WHERE occurrence.sha256 = content.sha256)');
     const result = db.prepare(`
       SELECT (SELECT count(*) FROM occurrence) AS files, count(*) AS contents,
         coalesce(sum(copies - 1), 0) AS extra_copies,
