@@ -10,3 +10,9 @@ Die Metadaten-Prüfliste zeigt fehlende Aufnahmezeiten und GPS-Positionen,
 Auffälligkeiten und Simulationsvorschläge einschließlich Quelle, Vertrauensstufe
 und Referenzen. Über die Filter lassen sich einzelne Prüffälle, Ordner oder
 Dateinamen auswählen. Erkannte Screenshots können bei Bedarf einbezogen werden.
+
+Über „Bilder ansehen und prüfen“ öffnet sich die Detailansicht mit Vorschaubildern
+der Aufnahme und ihrer verfügbaren Referenzen. Hier können Vorschläge bestätigt,
+abgelehnt und korrigiert werden. Entscheidungen werden samt ursprünglichem
+Vorschlag, Wert und Zeitpunkt in `/data/review-decisions.sqlite` gespeichert.
+Der Medienordner wird über `/media/YDRIVE/bilder` schreibgeschützt eingelesen.

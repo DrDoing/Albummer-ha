@@ -1,6 +1,6 @@
 name: Albummer-ha
-description: Schreibgeschützte Auswertung eines lokalen Medieninventars
-version: "0.2.0"
+description: Medieninventar auswerten und Metadatenvorschläge prüfen
+version: "0.3.0"
 slug: albummer_ha
 url: https://github.com/DrDoing/Albummer-ha
 arch:
@@ -15,6 +15,8 @@ panel_icon: mdi:folder-image
 panel_title: Albummer-ha
 map:
   - type: addon_config
+    read_only: true
+  - type: media
     read_only: true
 options: {}
 schema: {}

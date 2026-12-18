@@ -1,12 +1,20 @@
 """Local read-only browser for an Albummer-ha analysis snapshot."""
 import argparse
 import json
+import secrets
+import subprocess
 from collections import defaultdict
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sqlite3
 from urllib.parse import parse_qs, urlencode, urlsplit
+try:
+    from .review_store import DecisionStore, proposal_key
+    from .previews import preview
+except ImportError:
+    from review_store import DecisionStore, proposal_key
+    from previews import preview
 
 
 def number(value):
@@ -117,7 +125,8 @@ def load_review(path, immutable=False):
         for row in db.execute('SELECT * FROM simulation ORDER BY field,method'):
             proposals[row['path']].append(dict(row))
         rows = [dict(row) for row in db.execute('''SELECT path,kind,copies,camera,captured,date_source,
-            latitude,longitude,screenshot,partner,flags FROM media
+            latitude,longitude,screenshot,partner,flags,
+            coalesce(sha256, media.path || ':' || size || ':' || mtime) AS content_key FROM media JOIN files USING(path)
             WHERE captured IS NULL OR latitude IS NULL OR coalesce(flags,'')<>''
               OR path IN (SELECT path FROM simulation) ORDER BY path''')]
         for row in rows:
@@ -125,6 +134,76 @@ def load_review(path, immutable=False):
         return rows
     finally:
         db.close()
+
+
+def load_preview_paths(path, immutable):
+    uri = path.resolve(strict=True).as_uri() + '?mode=ro' + ('&immutable=1' if immutable else '')
+    with sqlite3.connect(uri, uri=True) as db:
+        paths = {r[0] for r in db.execute('SELECT path FROM media_paths')}
+        iphone = {uuid: name for uuid,name in db.execute('SELECT iphone_uuid,path FROM media WHERE iphone_uuid IS NOT NULL')}
+        source = db.execute('SELECT source FROM settings WHERE id=1').fetchone()[0]
+    return paths, iphone, Path(source)
+
+
+def available_proposals(row):
+    proposals = list(row['proposals'])
+    fields = {p['field'] for p in proposals}
+    for field,missing in [('time',row['captured'] is None),('gps',row['latitude'] is None or row['longitude'] is None)]:
+        if missing and field not in fields and (field!='time' or not fields.intersection({'day','interval'})):
+            proposals.append(dict(field=field,value='null',method='manual',confidence='review',evidence='[]'))
+    return proposals
+
+
+def correction_input(p, saved=None):
+    if saved and saved[0]=='corrected':
+        p = dict(p,value=saved[1])
+    if p['value']=='null':
+        return ''
+    return proposal_value(p)
+
+
+def preview_card(name, caption):
+    link = './preview?' + urlencode({'path':name})
+    return f'<figure><img loading="lazy" src="{escape(link,quote=True)}" alt="Vorschau nicht verfügbar"><figcaption>{escape(caption)}<br>{escape(name)}</figcaption></figure>'
+
+
+def review_detail(row, server):
+    decisions = server.decisions.latest()
+    html = f'<p><a href="./review">← Zur Prüfliste</a></p><h1>{escape(Path(row["path"]).name)}</h1><p class="filepath">{escape(row["path"])}</p>'
+    gps = 'Fehlt' if row['latitude'] is None or row['longitude'] is None else f"{row['latitude']:.6f}, {row['longitude']:.6f}"
+    html += f'<div class="review-values"><div>Aufnahmezeit<b>{escape(row["captured"] or "Fehlt")}</b></div><div>GPS<b>{gps}</b></div><div>Kamera<b>{escape(row["camera"] or "Unbekannt")}</b></div></div>'
+    references = []
+    if row['partner']:
+        references.append(row['partner'])
+    for p in row['proposals']:
+        for value in json.loads(p['evidence']):
+            reference = value if value in server.preview_paths else server.iphone_paths.get(value)
+            if reference and reference != row['path'] and reference not in references:
+                references.append(reference)
+    html += '<section class="preview-grid">'+preview_card(row['path'],'Aufnahme')
+    html += ''.join(preview_card(ref,'Referenzaufnahme') for ref in references)+'</section>'
+    for p in available_proposals(row):
+        key = proposal_key(p)
+        saved = decisions.get((row['content_key'],p['field'],key))
+        value = 'Manuelle Eingabe' if p['method']=='manual' else proposal_value(p)
+        html += f'<article class="decision"><h2>{escape(FIELDS[p["field"]])}</h2><p><b>{escape(value)}</b> · {escape(METHODS.get(p["method"],"Manuell"))} · {escape(CONFIDENCE[p["confidence"]])}</p>'
+        evidence = json.loads(p['evidence'])
+        if evidence:
+            html += '<p class="filepath">Referenzen · '+escape(' · '.join(map(str,evidence)))+'</p>'
+        if saved:
+            label = {'accepted':'Bestätigt','rejected':'Abgelehnt','corrected':'Korrigiert'}[saved[0]]
+            corrected = (' · '+escape(proposal_value(dict(p,value=saved[1])))) if saved[1] else ''
+            html += f'<p class="saved">{label}{corrected} · {escape(saved[2])}</p>'
+        html += f'''<form method="post" action="./decision">
+        <input type="hidden" name="token" value="{server.csrf_token}">
+        <input type="hidden" name="path" value="{escape(row['path'],quote=True)}">
+        <input type="hidden" name="key" value="{key}">
+        <input aria-label="Korrigierter Wert" name="correction" value="{escape(correction_input(p,saved),quote=True)}" placeholder="Korrigierter Wert">
+        <button name="action" value="corrected">Korrektur speichern</button>'''
+        if p['method']!='manual':
+            html += '<button name="action" value="accepted">Bestätigen</button><button class="reject" name="action" value="rejected">Ablehnen</button>'
+        html += '</form></article>'
+    return html
 
 
 def proposal_value(proposal):
@@ -158,7 +237,7 @@ def select_options(options, selected):
                    for key, label in options.items())
 
 
-def review(rows, params):
+def review(rows, params, decisions=None):
     categories = {'all': 'Alle Prüffälle', 'time': 'Aufnahmezeit fehlt', 'gps': 'GPS fehlt',
                   'proposals': 'Mit Vorschlag', 'conflicts': 'Auffälligkeiten'}
     query = params.get('q', [''])[0].strip()
@@ -166,16 +245,23 @@ def review(rows, params):
     method = params.get('method', [''])[0]
     confidence = params.get('confidence', [''])[0]
     include_screenshots = params.get('screenshots', [''])[0] == '1'
+    decision_filter = params.get('decision',[''])[0]
+    decisions = decisions or {}
     eligible = [r for r in rows if include_screenshots or not r['screenshot']]
     filtered = [r for r in eligible if matches_review(r, category) and query.casefold() in r['path'].casefold()
                 and (not method and not confidence or any(
                     (not method or p['method']==method) and (not confidence or p['confidence']==confidence)
                     for p in r['proposals']))]
+    def statuses(row):
+        return [decisions.get((row['content_key'],p['field'],proposal_key(p))) for p in available_proposals(row)]
+    if decision_filter:
+        filtered = [r for r in filtered if (any(s is None for s in statuses(r)) if decision_filter=='open'
+                    else any(s and s[0]==decision_filter for s in statuses(r)))]
     pages = max(1, (len(filtered)+24)//25)
     raw = params.get('page', ['1'])[0]
     page = min(pages, max(1, int(raw))) if raw.isascii() and raw.isdigit() and len(raw)<8 else 1
     state = dict(q=query, category=category, method=method, confidence=confidence,
-                 screenshots='1' if include_screenshots else '')
+                 screenshots='1' if include_screenshots else '', decision=decision_filter)
     cards = ''.join(f'<a class="review-card" href="?{escape(urlencode(dict(state,category=k,page=1)))}">'
                     f'<small>{label}</small><strong>{number(sum(matches_review(r,k) for r in eligible))}</strong></a>'
                     for k,label in categories.items() if k!='all')
@@ -184,6 +270,7 @@ def review(rows, params):
     <select aria-label="Prüffall" name="category">{select_options(categories,category)}</select>
     <select aria-label="Quelle" name="method">{select_options({'':'Alle Quellen',**METHODS},method)}</select>
     <select aria-label="Vertrauensstufe" name="confidence">{select_options({'':'Alle Vertrauensstufen',**CONFIDENCE},confidence)}</select>
+    <select aria-label="Entscheidung" name="decision">{select_options({'':'Alle Entscheidungen','open':'Offen','accepted':'Bestätigt','rejected':'Abgelehnt','corrected':'Korrigiert'},decision_filter)}</select>
     <button>Filtern</button><label class="checkbox"><input type="checkbox" name="screenshots" value="1" {'checked' if include_screenshots else ''}> Screenshots einbeziehen</label></form>
     <p>{number(len(filtered))} Medien · Seite {page} von {number(pages)}</p>'''
     for row in filtered[(page-1)*25:page*25]:
@@ -197,9 +284,11 @@ def review(rows, params):
         if row['proposals']:
             missing.append(f"{len(row['proposals'])} Vorschlag/Vorschläge")
         status = ' · '.join(missing)
+        decided = sum(s is not None for s in statuses(row))
+        link = './review-item?' + urlencode({'path':row['path']})
         gps = 'Fehlt' if row['latitude'] is None or row['longitude'] is None else f"{row['latitude']:.6f}, {row['longitude']:.6f}"
         html += f'''<details><summary><b>{escape(Path(row['path']).name)}</b><span>{escape(status)}</span></summary>
-        <p class="filepath">{escape(row['path'])}</p><div class="review-values">
+        <p class="filepath">{escape(row['path'])}</p><p><a href="{escape(link)}">Bilder ansehen und prüfen →</a> · {decided} Entscheidungen</p><div class="review-values">
         <div><small>Aktuelle Aufnahmezeit</small><b>{escape(row['captured'] or 'Fehlt')}</b><small>{escape(row['date_source'] or '')}</small></div>
         <div><small>Aktuelle GPS-Position</small><b>{gps}</b></div>
         <div><small>Kamera</small><b>{escape(row['camera'] or 'Unbekannt')}</b></div></div>'''
@@ -247,6 +336,7 @@ li{margin:8px 0}em{color:#28644d;font-size:13px}.pager{display:inline-block;marg
 .review-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;padding:12px;background:#f4f4ee;border-radius:5px}
 .review-values b,.review-values small,.proposal b,.proposal small{display:block;overflow-wrap:anywhere}
 .filepath,.proposal p{overflow-wrap:anywhere}.warning{color:#85531a}.proposal{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:14px 0;border-top:1px solid #d5dad1}.proposal p{grid-column:1/-1;margin:0;font-size:14px}
+.preview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:15px;margin:20px 0}.preview-grid figure{margin:0;background:#fffefa;padding:12px;border:1px solid #d5dad1;border-radius:8px}.preview-grid img{width:100%;height:230px;object-fit:contain;background:#e7e9e3}.preview-grid figcaption{overflow-wrap:anywhere;font-size:14px}.decision{margin:12px 0}.reject{background:#904d39}.saved{color:#206350;font-weight:bold}
 @media(max-width:600px){.review-values,.proposal{grid-template-columns:1fr}}
 @media(max-width:850px){.cards{grid-template-columns:1fr 1fr}.panels{grid-template-columns:1fr}header{gap:16px}header small{display:none}}
 @media(max-width:480px){.cards{grid-template-columns:1fr}.cards article{padding:14px}.cards strong{margin:3px 0}}
@@ -254,13 +344,57 @@ li{margin:8px 0}em{color:#28644d;font-size:13px}.pager{display:inline-block;marg
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.server.ingress and self.client_address[0] != '172.30.32.2':
+            self.send_error(403)
+            return
+        if urlsplit(self.path).path != '/decision':
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get('Content-Length','0'))
+            if not 0 < length <= 16384:
+                raise ValueError('Ungültige Anfrage.')
+            fields = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True)
+            get = lambda key: fields[key][0]
+            if not secrets.compare_digest(get('token'),self.server.csrf_token):
+                self.send_error(403)
+                return
+            row = self.server.review_by_path[get('path')]
+            proposal = next(p for p in available_proposals(row) if proposal_key(p)==get('key'))
+            self.server.decisions.save(row,proposal,get('action'),get('correction'))
+        except (ValueError,TypeError,KeyError,StopIteration,UnicodeError) as exc:
+            self.send_error(400,'Ungültige oder unvollständige Prüfdaten')
+            return
+        self.send_response(303)
+        self.send_header('Location','./review-item?'+urlencode({'path':row['path']}))
+        self.end_headers()
+
     def do_GET(self):
         if self.server.ingress and self.client_address[0] != '172.30.32.2':
             self.send_error(403)
             return
         url = urlsplit(self.path)
+        params = parse_qs(url.query)
+        if url.path == '/preview':
+            name = params.get('path',[''])[0]
+            if name not in self.server.preview_paths:
+                self.send_error(404)
+                return
+            try:
+                body = preview(self.server.media_root,name)
+            except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired):
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type','image/jpeg')
+            self.send_header('Cache-Control','private, max-age=300')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         stats,groups,refs = self.server.inventory
-        if url.path not in ('/', '/duplicates', '/review'):
+        if url.path not in ('/', '/duplicates', '/review', '/review-item'):
             self.send_error(404)
             return
         overview_page = url.path=='/'
@@ -268,13 +402,19 @@ class Handler(BaseHTTPRequestHandler):
             content, title = overview(stats, groups), 'Übersicht'
         elif url.path == '/duplicates':
             content, title = duplicates(groups, refs, parse_qs(url.query)), 'Duplikatprüfung'
+        elif url.path=='/review':
+            content, title = review(self.server.review_rows, params,self.server.decisions.latest()), 'Metadaten-Prüfliste'
         else:
-            content, title = review(self.server.review_rows, parse_qs(url.query)), 'Metadaten-Prüfliste'
+            row = self.server.review_by_path.get(params.get('path',[''])[0])
+            if row is None:
+                self.send_error(404)
+                return
+            content,title = review_detail(row,self.server),'Metadaten prüfen'
         body = f'''<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <title>{title} · Albummer-ha</title><style>{STYLE}</style><header><strong>Albummer-ha</strong><nav>
         <a class="{'active' if overview_page else ''}" href="./">Übersicht</a>
         <a class="{'active' if url.path=='/duplicates' else ''}" href="./duplicates">Duplikatprüfung</a>
-        <a class="{'active' if url.path=='/review' else ''}" href="./review">Metadaten</a></nav><small>Lokale Auswertung · Lesezugriff</small></header>
+        <a class="{'active' if url.path.startswith('/review') else ''}" href="./review">Metadaten</a></nav><small>Lokale Auswertung</small></header>
         <main>{content}</main></html>'''.encode()
         self.send_response(200)
         self.send_header('Content-Type','text/html; charset=utf-8')
@@ -292,12 +432,20 @@ def main():
     parser.add_argument('--db',type=Path,required=True)
     parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--ingress',action='store_true')
+    parser.add_argument('--media-root',type=Path)
+    parser.add_argument('--decisions',type=Path)
     args = parser.parse_args()
     inventory = load(args.db, immutable=args.ingress)
     review_rows = load_review(args.db, immutable=args.ingress)
+    preview_paths, iphone_paths, source = load_preview_paths(args.db,args.ingress)
     with ThreadingHTTPServer(('0.0.0.0' if args.ingress else '127.0.0.1',args.port),Handler) as server:
         server.inventory = inventory
         server.review_rows = review_rows
+        server.review_by_path = {row['path']:row for row in review_rows}
+        server.preview_paths,server.iphone_paths = preview_paths,iphone_paths
+        server.media_root = args.media_root or source
+        server.decisions = DecisionStore(args.decisions or args.db.with_name('review-decisions.sqlite'))
+        server.csrf_token = secrets.token_urlsafe(32)
         server.ingress = args.ingress
         print(f'Albummer-ha ready on port {args.port}: {inventory[0][0]} files', flush=True)
         server.serve_forever()
