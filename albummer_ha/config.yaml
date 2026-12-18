@@ -1,6 +1,6 @@
 name: Albummer-ha
 description: Schreibgeschützte Auswertung eines lokalen Medieninventars
-version: "0.1.0"
+version: "0.1.1"
 slug: albummer_ha
 url: https://github.com/DrDoing/Albummer-ha
 arch:

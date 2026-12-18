@@ -16,8 +16,11 @@ def gib(value):
     return f'{value / 2**30:.1f}'.replace('.', ',') + ' GiB'
 
 
-def load(path):
-    db = sqlite3.connect(path.resolve(strict=True).as_uri() + '?mode=ro', uri=True)
+def load(path, immutable=False):
+    uri = path.resolve(strict=True).as_uri() + '?mode=ro'
+    if immutable:
+        uri += '&immutable=1'
+    db = sqlite3.connect(uri, uri=True)
     try:
         db.execute('BEGIN')
         files, total = db.execute('SELECT count(*),sum(size) FROM files').fetchone()
@@ -145,7 +148,7 @@ def main():
     parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--ingress',action='store_true')
     args = parser.parse_args()
-    inventory = load(args.db)
+    inventory = load(args.db, immutable=args.ingress)
     with ThreadingHTTPServer(('0.0.0.0' if args.ingress else '127.0.0.1',args.port),Handler) as server:
         server.inventory = inventory
         server.ingress = args.ingress
