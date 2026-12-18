@@ -1,10 +1,13 @@
 """Execute a planned copy over an existing SSH connection, with SHA-256 verification."""
 import argparse
 from contextlib import closing
+import hashlib
+import os
 from pathlib import Path, PurePosixPath
 import shlex
 import sqlite3
 import subprocess
+import tempfile
 
 
 COPY_FUNCTION = r'''
@@ -46,10 +49,35 @@ def safe_path(root, relative):
     return str(PurePosixPath(root)/p)
 
 
-def execute(db, ssh, source, target, pilot=False, batch_size=100):
+def publish(db, ssh, remote):
+    with tempfile.TemporaryDirectory() as directory:
+        snapshot=Path(directory)/'plan.sqlite'
+        with closing(sqlite3.connect(snapshot)) as dest:
+            db.backup(dest)
+        with snapshot.open('rb') as stream:
+            digest=hashlib.file_digest(stream,'sha256').hexdigest()
+        destination=shlex.quote(remote)
+        command=f'''set -eu
+dst={destination}
+test ! -L "$dst"
+umask 077
+tmp=$(mktemp "$(dirname "$dst")/.albummer-plan.XXXXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+hash=$(sha256sum < "$tmp")
+test "${{hash%% *}}" = {digest}
+mv "$tmp" "$dst"
+'''
+        with snapshot.open('rb') as stream:
+            subprocess.run(ssh+[command],stdin=stream,check=True)
+
+
+def execute(db, ssh, source, target, pilot=False, batch_size=100, publish_path=None):
     where="status<>'verified'" + (' AND pilot=1' if pilot else '')
     rows=db.execute('SELECT target,source,size,mtime,expected_sha FROM items WHERE '+where+' ORDER BY target').fetchall()
     print('Pending:',len(rows),flush=True)
+    if not rows and publish_path:
+        publish(db,ssh,publish_path)
     for offset in range(0,len(rows),batch_size):
         batch=rows[offset:offset+batch_size]
         commands=[COPY_FUNCTION, 'test -d '+shlex.quote(source)+' || exit 2',
@@ -74,6 +102,8 @@ def execute(db, ssh, source, target, pilot=False, batch_size=100):
                     errors+=1
                     db.execute("UPDATE items SET status='error',error=? WHERE target=?",(value,batch[index][0]))
         print('Processed:',offset+len(seen),'of',len(rows),'errors in batch:',errors,flush=True)
+        if publish_path and ((offset//batch_size+1)%20==0 or offset+len(batch)==len(rows) or errors):
+            publish(db,ssh,publish_path)
         if result.returncode or len(seen)!=len(batch) or errors:
             raise RuntimeError('Copy interrupted; verified results saved. Inspect plan before resuming.')
 
@@ -86,12 +116,13 @@ if __name__=='__main__':
     parser.add_argument('--ssh-host',required=True)
     parser.add_argument('--ssh-key',type=Path,required=True)
     parser.add_argument('--ssh-port',default='22')
+    parser.add_argument('--publish-plan',help='Absolute remote path of the app plan snapshot')
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--pilot',action='store_true')
     mode.add_argument('--all',action='store_true')
     args=parser.parse_args()
-    ssh=['ssh','-T','-F','NUL' if Path('NUL').anchor or __import__('os').name=='nt' else '/dev/null',
+    ssh=['ssh','-T','-F','NUL' if os.name=='nt' else '/dev/null',
          '-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','IdentityAgent=none','-o','StrictHostKeyChecking=yes',
          '-o','UpdateHostKeys=no','-o','ConnectTimeout=10','-i',str(args.ssh_key),'-p',args.ssh_port,args.ssh_host]
     with closing(sqlite3.connect(args.plan.resolve(strict=True).as_uri()+'?mode=rw',uri=True)) as db:
-        execute(db,ssh,args.source,args.target,args.pilot)
+        execute(db,ssh,args.source,args.target,args.pilot,publish_path=args.publish_plan)
