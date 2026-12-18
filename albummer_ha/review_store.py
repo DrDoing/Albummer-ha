@@ -1,5 +1,6 @@
 """Persist review decisions independently of the immutable inventory."""
 from datetime import date, datetime
+from contextlib import closing
 import hashlib
 import json
 import math
@@ -47,7 +48,7 @@ def validate_value(field, raw):
 class DecisionStore:
     def __init__(self, path):
         self.path = Path(path)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS decisions(
               id INTEGER PRIMARY KEY, path TEXT NOT NULL, content_key TEXT NOT NULL,
               field TEXT NOT NULL, proposal_key TEXT NOT NULL, proposal_value TEXT,
@@ -56,7 +57,7 @@ class DecisionStore:
             db.execute('CREATE INDEX IF NOT EXISTS decisions_lookup ON decisions(content_key,field,proposal_key,id)')
 
     def latest(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute('''SELECT content_key,field,proposal_key,action,value,decided_at FROM decisions
                 WHERE id IN (SELECT max(id) FROM decisions GROUP BY content_key,field,proposal_key)''').fetchall()
         return {(r[0],r[1],r[2]): r[3:] for r in rows}
@@ -70,7 +71,7 @@ class DecisionStore:
             value = validate_value(proposal['field'], correction.strip())
         else:
             raise ValueError('Ungültige Entscheidung.')
-        with sqlite3.connect(self.path, timeout=10) as db:
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             db.execute('''INSERT INTO decisions(path,content_key,field,proposal_key,proposal_value,
               method,evidence,action,value) VALUES(?,?,?,?,?,?,?,?,?)''',
               (row['path'],row['content_key'],proposal['field'],proposal_key(proposal),

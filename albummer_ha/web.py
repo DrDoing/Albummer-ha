@@ -4,6 +4,7 @@ import json
 import secrets
 import subprocess
 from collections import defaultdict
+from contextlib import closing
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -138,7 +139,7 @@ def load_review(path, immutable=False):
 
 def load_preview_paths(path, immutable):
     uri = path.resolve(strict=True).as_uri() + '?mode=ro' + ('&immutable=1' if immutable else '')
-    with sqlite3.connect(uri, uri=True) as db:
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         paths = {r[0] for r in db.execute('SELECT path FROM media_paths')}
         iphone = {uuid: name for uuid,name in db.execute('SELECT iphone_uuid,path FROM media WHERE iphone_uuid IS NOT NULL')}
         source = db.execute('SELECT source FROM settings WHERE id=1').fetchone()[0]

@@ -1,6 +1,6 @@
 name: Albummer-ha
 description: Medieninventar auswerten und Metadatenvorschläge prüfen
-version: "0.3.0"
+version: "0.3.1"
 slug: albummer_ha
 url: https://github.com/DrDoing/Albummer-ha
 arch:
