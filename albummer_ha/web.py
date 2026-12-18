@@ -13,9 +13,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 try:
     from .review_store import DecisionStore, proposal_key
     from .previews import preview
+    from .copy_plan import render as render_plan
 except ImportError:
     from review_store import DecisionStore, proposal_key
     from previews import preview
+    from copy_plan import render as render_plan
 
 
 def number(value):
@@ -395,7 +397,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         stats,groups,refs = self.server.inventory
-        if url.path not in ('/', '/duplicates', '/review', '/review-item'):
+        if url.path not in ('/', '/duplicates', '/review', '/review-item', '/copy-plan'):
             self.send_error(404)
             return
         overview_page = url.path=='/'
@@ -405,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
             content, title = duplicates(groups, refs, parse_qs(url.query)), 'Duplikatprüfung'
         elif url.path=='/review':
             content, title = review(self.server.review_rows, params,self.server.decisions.latest()), 'Metadaten-Prüfliste'
+        elif url.path=='/copy-plan':
+            content,title = render_plan(self.server.plan,params),'Kopierplan'
         else:
             row = self.server.review_by_path.get(params.get('path',[''])[0])
             if row is None:
@@ -415,7 +419,8 @@ class Handler(BaseHTTPRequestHandler):
         <title>{title} · Albummer-ha</title><style>{STYLE}</style><header><strong>Albummer-ha</strong><nav>
         <a class="{'active' if overview_page else ''}" href="./">Übersicht</a>
         <a class="{'active' if url.path=='/duplicates' else ''}" href="./duplicates">Duplikatprüfung</a>
-        <a class="{'active' if url.path.startswith('/review') else ''}" href="./review">Metadaten</a></nav><small>Lokale Auswertung</small></header>
+        <a class="{'active' if url.path.startswith('/review') else ''}" href="./review">Metadaten</a>
+        <a class="{'active' if url.path=='/copy-plan' else ''}" href="./copy-plan">Kopierplan</a></nav><small>Lokale Auswertung</small></header>
         <main>{content}</main></html>'''.encode()
         self.send_response(200)
         self.send_header('Content-Type','text/html; charset=utf-8')
@@ -435,6 +440,7 @@ def main():
     parser.add_argument('--ingress',action='store_true')
     parser.add_argument('--media-root',type=Path)
     parser.add_argument('--decisions',type=Path)
+    parser.add_argument('--plan',type=Path)
     args = parser.parse_args()
     inventory = load(args.db, immutable=args.ingress)
     review_rows = load_review(args.db, immutable=args.ingress)
@@ -446,6 +452,7 @@ def main():
         server.preview_paths,server.iphone_paths = preview_paths,iphone_paths
         server.media_root = args.media_root or source
         server.decisions = DecisionStore(args.decisions or args.db.with_name('review-decisions.sqlite'))
+        server.plan = args.plan or args.db.with_name('copy-plan.sqlite')
         server.csrf_token = secrets.token_urlsafe(32)
         server.ingress = args.ingress
         print(f'Albummer-ha ready on port {args.port}: {inventory[0][0]} files', flush=True)

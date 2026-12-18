@@ -16,3 +16,10 @@ der Aufnahme und ihrer verfügbaren Referenzen. Hier können Vorschläge bestät
 abgelehnt und korrigiert werden. Entscheidungen werden samt ursprünglichem
 Vorschlag, Wert und Zeitpunkt in `/data/review-decisions.sqlite` gespeichert.
 Der Medienordner wird über `/media/YDRIVE/bilder` schreibgeschützt eingelesen.
+
+Der Kopierplan wird als separate Datei `copy-plan.sqlite` im App-Konfigurationsordner
+bereitgestellt. Die Weboberfläche zeigt Quelle, Ziel, Umfang, Pilot und Kopierstatus an.
+Der Plan wird mit `python -m albummer_ha.copy_plan --inventory DATEI --plan DATEI`
+erstellt. Für Folgeimporte kann der Quellordner per `--source` angegeben werden.
+Verifizierte Ziele bleiben im Plan erhalten. Der SSH-Kopierlauf prüft jede Datei
+gegen Größe, Änderungszeit und SHA-256 und überschreibt vorhandene Ziele nicht.
