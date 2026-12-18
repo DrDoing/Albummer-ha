@@ -5,3 +5,8 @@ Lege einen vollständigen SQLite-Datenbankabzug ohne offene WAL-Transaktionen al
 `analyse-inventar.sqlite` im app-spezifischen Konfigurationsordner ab.
 Die App benötigt ausschließlich Lesezugriff auf diesen Ordner. Starte die App nach
 einem Austausch der Datenbank erneut, damit die Kennzahlen aktualisiert werden.
+
+Die Metadaten-Prüfliste zeigt fehlende Aufnahmezeiten und GPS-Positionen,
+Auffälligkeiten und Simulationsvorschläge einschließlich Quelle, Vertrauensstufe
+und Referenzen. Über die Filter lassen sich einzelne Prüffälle, Ordner oder
+Dateinamen auswählen. Erkannte Screenshots können bei Bedarf einbezogen werden.
