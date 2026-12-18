@@ -1,0 +1,20 @@
+name: Albummer-ha
+description: Schreibgeschützte Auswertung eines lokalen Medieninventars
+version: "0.1.0"
+slug: albummer_ha
+url: https://github.com/DrDoing/Albummer-ha
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:folder-image
+panel_title: Albummer-ha
+map:
+  - type: addon_config
+    read_only: true
+options: {}
+schema: {}

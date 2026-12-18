@@ -73,10 +73,69 @@ prüft das Programm die Film-ID am Standbild gegen das per Apple-Kennung zugehö
 SELECT path, time_status, gps_status, pair_status FROM metadata_check ORDER BY path;
 ```
 
+## Archivweite Analyse und Simulation
+
+Für die Stapelverarbeitung werden Python ab 3.11 mit SQLite und ExifTool benötigt.
+Die Analyse verwendet eine eigene lokale Datenbank außerhalb des Quellbaums.
+Das Archiv und der iPhone-Export werden nur gelesen. Die folgenden Befehle
+erzeugen weder Medienkopien noch XMP-Dateien.
+
+```sh
+python scan_archive.py list --source /mnt/fotos --db /var/tmp/analyse.sqlite
+python scan_archive.py hash --source /mnt/fotos --db /var/tmp/analyse.sqlite
+python scan_archive.py metadata --source /mnt/fotos --db /var/tmp/analyse.sqlite
+python simulate.py --db /var/tmp/analyse.sqlite --iphone /mnt/export/iphone-meta.sqlite --phone-dir Import
+```
+
+Die beiden letzten Optionen sind gemeinsam optional. Der Importordner ist ein
+relativer Pfad mit Schrägstrichen. Der iPhone-Export benötigt die Tabelle
+`asset` mit `uuid, datei, aufnahme_utc, tz_offset_s, lat, lon, art, breite, hoehe, screenshot`.
+Bei Bedarf akzeptiert der Scan `--exiftool` für den Programmpfad und `--jobs`
+für die Zahl paralleler Lesevorgänge.
+
+1. `list` erfasst Pfad, Größe und Änderungszeit. Nach einem Verzeichnisfehler bleibt
+   die vorherige Liste erhalten. Ein neuer Lauf verwirft veraltete Cache-Einträge.
+2. `hash` liest Dateien mit mehrfach vorkommender Größe vollständig für SHA-256.
+   Eine einmalige Größe schließt eine exakte Dublette aus. `metadata` liest die
+   Bild- und Videoformate aus `IMAGES` und `VIDEOS` in Stapeln. Beide Stufen lassen
+   sich nach einem Abbruch erneut aufrufen. Bei längerem Lauf die Liste anschließend
+   erneut prüfen und nötigenfalls die beiden Stufen wiederholen.
+3. `simulate.py` aktualisiert die Ergebnislisten in einer Transaktion. Nach jeder
+   Änderung an der Inventur erneut ausführen. Die Datei enthält private Pfade und GPS.
+
+| Tabelle oder View | Auswertung |
+|---|---|
+| `files` | Alle Pfade einschließlich Begleitdateien, Rohdaten und Lesefehler |
+| `media_paths` | Zuordnung jedes auswertbaren Mediums zur bevorzugten Fundstelle |
+| `media` | Ein Eintrag je auswertbarem Inhalt, einschließlich Zeitquelle, GPS, Live-Photo-Partner und Prüfflags |
+| `simulation` | Vorschläge getrennt nach Feld, Quelle, Vertrauensstufe und Bezugspfaden bzw. iPhone-UUID |
+| `review_queue` | Einträge mit Konflikten, fehlender Zeit oder fehlendem GPS außerhalb erkannter Screenshots |
+
+Die Zeitprüfung verwendet eingebettete Datumsfelder ab 1900 bis morgen und verwirft
+den QuickTime-Epochenstart. Zeitangaben ohne Versatz bleiben ohne angenommene Zeitzone.
+Die Zuordnung zum iPhone stützt sich auf die vorab zugeordnete Exportdatei, den Typ,
+verfügbare Bildmaße und einen Zeitvergleich mit höchstens fünf Sekunden Abweichung.
+Live Photos benötigen eine eindeutige Paarung über die Apple-Kennung.
+Für die Nachbarsuche dienen entweder UTC-Zeitpunkte im iPhone-Export oder Aufnahmen
+im selben Ordner am selben Tag mit gleichem Kameramodell. Die beiden bekannten
+Positionen dürfen höchstens 100 m auseinanderliegen und jeweils höchstens zwei Minuten
+entfernt sein. Der Mittelpunkt ist eine Schätzung. Datumsangaben aus Ordnern ergeben
+nur Tagesvorschläge. Die Intervallsuche benötigt direkt benachbarte Dateinummern
+derselben Kameraserie mit höchstens vier Minuten Abstand.
+
+```sql
+SELECT field, method, count(*) FROM simulation GROUP BY field, method;
+SELECT path, meta_error, hash_error FROM files WHERE meta_error IS NOT NULL OR hash_error IS NOT NULL;
+SELECT * FROM review_queue ORDER BY flags DESC, path;
+SELECT sha256, size, count(*) AS copies FROM files
+WHERE size > 0 AND sha256 IS NOT NULL GROUP BY sha256, size HAVING count(*) > 1;
+```
+
 ## Tests
 
 ```sh
 node --test
+python -m unittest discover -s test
 ```
 
 Die Tests erzeugen ihre Beispieldaten lokal in einem temporären Verzeichnis.
