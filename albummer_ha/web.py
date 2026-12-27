@@ -362,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         route = urlsplit(self.path).path
-        if route in ('/places-save', '/places-undo'):
+        if route in ('/places-save', '/places-undo', '/places-title'):
             if self.headers.get('X-Albummer-Token') != self.server.csrf_token:
                 self.send_error(403)
                 return
@@ -371,7 +371,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < length <= 4194304:
                     raise ValueError('Auswahl zu groß oder leer.')
                 fields = json.loads(self.rfile.read(length))
-                if route == '/places-undo':
+                if route == '/places-title':
+                    result = self.server.places.rename(fields, self.server.decisions)
+                elif route == '/places-undo':
                     result = self.server.places.undo(fields['batch'], self.server.decisions)
                 else:
                     result = self.server.places.assign(fields, self.server.decisions)
@@ -408,6 +410,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlsplit(self.path)
         params = parse_qs(url.query)
+        if url.path == '/places-history':
+            rows = self.server.places.history(self.server.decisions)
+            self.reply(json.dumps(rows).encode(), 'application/json')
+            return
         if url.path == '/places-list':
             folder = params.get('folder', [''])[0]
             rows = self.server.places.listing(folder, self.server.decisions)
@@ -448,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path=='/review':
             content, title = review(self.server.review_rows, params,self.server.decisions.latest()), 'Metadaten-Prüfliste'
         elif url.path=='/places':
-            content,title = self.server.places.page(self.server.csrf_token),'Orte nachtragen'
+            content,title = self.server.places.page(self.server.csrf_token),'Ort und Datum'
         elif url.path=='/copy-plan':
             content,title = render_plan(self.server.plan,params),'Kopierplan'
         else:
@@ -462,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
         <a class="{'active' if overview_page else ''}" href="./">Übersicht</a>
         <a class="{'active' if url.path=='/duplicates' else ''}" href="./duplicates">Duplikatprüfung</a>
         <a class="{'active' if url.path.startswith('/review') else ''}" href="./review">Metadaten</a>
-        <a class="{'active' if url.path=='/places' else ''}" href="./places">Orte nachtragen</a>
+        <a class="{'active' if url.path=='/places' else ''}" href="./places">Ort und Datum</a>
         <a class="{'active' if url.path=='/copy-plan' else ''}" href="./copy-plan">Kopierplan</a></nav><small>Lokale Auswertung</small></header>
         <main>{content}</main></html>'''.encode()
         self.send_response(200)

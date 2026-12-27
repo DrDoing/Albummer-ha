@@ -1,10 +1,12 @@
 <link rel="stylesheet" href="./leaflet.css">
 <link rel="stylesheet" href="./places.css">
 <section id="places" data-token="{token}">
-  <h1>Orte nachtragen</h1>
+  <h1>Ort und Datum bearbeiten</h1>
+  <label>Bearbeiten <select id="mode"><option value="gps">Ort</option><option value="day">Aufnahmedatum</option></select></label>
   <label>Bildordner <select id="folder">{folders}</select></label>
   <div class="tools">
-    <label><input id="missing" type="checkbox" checked> Nur ohne GPS</label>
+    <label id="gps-filter"><input id="missing" type="checkbox" checked> Nur ohne GPS</label>
+    <label>Aufnahmedatum <select id="date-filter"><option value="">Alle Bilder</option><option value="present">Nur mit Datum</option><option value="absent">Nur ohne Datum</option></select></label>
     <button id="all">Alle ohne GPS im Ordner auswählen</button>
     <button id="none">Auswahl aufheben</button>
   </div>
@@ -12,11 +14,16 @@
   <div id="photos" class="photo-grid"></div>
   <div class="tools"><button id="prev">Zurück</button><span id="page"></span><button id="next">Weiter</button></div>
   <article>
+    <div id="gps-editor">
     <h2>Gemeinsamer Ort</h2>
-    <label>Quelle <select id="source"><option value="map">Auf der Karte auswählen</option><option value="photo">Von anderem Bild übernehmen</option><option value="input">Koordinaten eingeben</option></select></label>
+    <label>Quelle <select id="source"><option value="map">Auf der Karte auswählen</option><option value="history">Gespeicherten Ort auswählen</option><option value="photo">Von anderem Bild übernehmen</option><option value="input">Koordinaten eingeben</option></select></label>
+    <div id="history-panel" hidden>
+      <label>Gespeicherte Orte <select id="history"></select></label>
+      <p>Nächstgelegener erfasster Ort und Entfernung laut <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
+    </div>
     <div id="map-panel">
-      <button id="open-map">OpenStreetMap laden</button>
-      <small>Kartenkacheln werden für den angezeigten Kartenausschnitt von OpenStreetMap geladen.</small>
+      <button id="open-map">Karte laden</button>
+      <small>Der Kartenausschnitt wird vom Bundesamt für Kartographie und Geodäsie geladen.</small>
       <div id="map" hidden aria-label="Ort auf der Karte auswählen"></div>
     </div>
     <div id="photo-panel" hidden>
@@ -26,7 +33,16 @@
     </div>
     <label>Breitengrad, Längengrad <input id="coords" placeholder="49.123456, 7.123456" readonly></label>
     <label>Genauigkeit <select id="accuracy"><option value="approximate">Ungefährer Ort</option><option value="exact">Genauer Standort</option></select></label>
-    <button id="save" disabled>Ort für Auswahl speichern</button>
+    <label>Titel (optional) <input id="place-title" maxlength="160" placeholder="z. B. Ferienhaus"></label>
+    <button id="rename" hidden>Titel für gespeicherten Ort ändern</button>
+    </div>
+    <div id="date-editor" hidden>
+      <h2>Gemeinsames Aufnahmedatum</h2>
+      <label>Kalendertag <input type="date" id="day"></label>
+      <p id="folder-hint"></p>
+    </div>
+    <button id="save" aria-describedby="save-hint" disabled>Ort für Auswahl speichern</button>
+    <span id="save-hint" role="status"></span>
     <button id="undo" hidden>Letzte Zuweisung zurücknehmen</button>
     <p id="message" role="status"></p>
   </article>

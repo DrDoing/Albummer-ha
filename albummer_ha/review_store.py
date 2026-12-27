@@ -55,6 +55,9 @@ class DecisionStore:
               method TEXT, evidence TEXT, action TEXT NOT NULL CHECK(action IN ('accepted','rejected','corrected')),
               value TEXT, decided_at TEXT DEFAULT CURRENT_TIMESTAMP)''')
             db.execute('CREATE INDEX IF NOT EXISTS decisions_lookup ON decisions(content_key,field,proposal_key,id)')
+            db.execute('''CREATE TABLE IF NOT EXISTS named_places(
+                lat REAL NOT NULL, lon REAL NOT NULL, title TEXT NOT NULL,
+                PRIMARY KEY(lat,lon))''')
             db.execute('''CREATE TABLE IF NOT EXISTS place_batches(
                 batch TEXT NOT NULL, decision_id INTEGER PRIMARY KEY, undone_at TEXT)''')
 
