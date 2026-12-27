@@ -11,10 +11,12 @@ from pathlib import Path
 import sqlite3
 from urllib.parse import parse_qs, urlencode, urlsplit
 try:
+    from .places import Places
     from .review_store import DecisionStore, proposal_key
     from .previews import preview
     from .copy_plan import render as render_plan
 except ImportError:
+    from places import Places
     from review_store import DecisionStore, proposal_key
     from previews import preview
     from copy_plan import render as render_plan
@@ -152,7 +154,7 @@ def available_proposals(row):
     proposals = list(row['proposals'])
     fields = {p['field'] for p in proposals}
     for field,missing in [('time',row['captured'] is None),('gps',row['latitude'] is None or row['longitude'] is None)]:
-        if missing and field not in fields and (field!='time' or not fields.intersection({'day','interval'})):
+        if missing and (field=='gps' or field not in fields) and (field!='time' or not fields.intersection({'day','interval'})):
             proposals.append(dict(field=field,value='null',method='manual',confidence='review',evidence='[]'))
     return proposals
 
@@ -347,11 +349,38 @@ li{margin:8px 0}em{color:#28644d;font-size:13px}.pager{display:inline-block;marg
 
 
 class Handler(BaseHTTPRequestHandler):
+    def reply(self, body, mime, status=200):
+        self.send_response(status)
+        self.send_header('Content-Type', mime)
+        self.send_header('Cache-Control', 'private, no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         if self.server.ingress and self.client_address[0] != '172.30.32.2':
             self.send_error(403)
             return
-        if urlsplit(self.path).path != '/decision':
+        route = urlsplit(self.path).path
+        if route in ('/places-save', '/places-undo'):
+            if self.headers.get('X-Albummer-Token') != self.server.csrf_token:
+                self.send_error(403)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 4194304:
+                    raise ValueError('Auswahl zu groß oder leer.')
+                fields = json.loads(self.rfile.read(length))
+                if route == '/places-undo':
+                    result = self.server.places.undo(fields['batch'], self.server.decisions)
+                else:
+                    result = self.server.places.assign(fields, self.server.decisions)
+            except (TypeError, KeyError, ValueError, AttributeError):
+                self.reply(b'Ungueltige Auswahl oder Koordinaten.', 'text/plain', 400)
+                return
+            self.reply(json.dumps(result).encode(), 'application/json')
+            return
+        if route != '/decision':
             self.send_error(404)
             return
         try:
@@ -379,6 +408,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlsplit(self.path)
         params = parse_qs(url.query)
+        if url.path == '/places-list':
+            folder = params.get('folder', [''])[0]
+            rows = self.server.places.listing(folder, self.server.decisions)
+            self.reply(json.dumps(rows).encode(), 'application/json')
+            return
+        static = {'/leaflet.js': 'text/javascript', '/places.js': 'text/javascript',
+                  '/leaflet.css': 'text/css', '/places.css': 'text/css'}
+        if url.path in static:
+            asset = Path(__file__).with_name('static') / url.path[1:]
+            self.reply(asset.read_bytes(), static[url.path] + '; charset=utf-8')
+            return
         if url.path == '/preview':
             name = params.get('path',[''])[0]
             if name not in self.server.preview_paths:
@@ -397,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         stats,groups,refs = self.server.inventory
-        if url.path not in ('/', '/duplicates', '/review', '/review-item', '/copy-plan'):
+        if url.path not in ('/', '/duplicates', '/review', '/review-item', '/copy-plan', '/places'):
             self.send_error(404)
             return
         overview_page = url.path=='/'
@@ -407,6 +447,8 @@ class Handler(BaseHTTPRequestHandler):
             content, title = duplicates(groups, refs, parse_qs(url.query)), 'Duplikatprüfung'
         elif url.path=='/review':
             content, title = review(self.server.review_rows, params,self.server.decisions.latest()), 'Metadaten-Prüfliste'
+        elif url.path=='/places':
+            content,title = self.server.places.page(self.server.csrf_token),'Orte nachtragen'
         elif url.path=='/copy-plan':
             content,title = render_plan(self.server.plan,params),'Kopierplan'
         else:
@@ -420,6 +462,7 @@ class Handler(BaseHTTPRequestHandler):
         <a class="{'active' if overview_page else ''}" href="./">Übersicht</a>
         <a class="{'active' if url.path=='/duplicates' else ''}" href="./duplicates">Duplikatprüfung</a>
         <a class="{'active' if url.path.startswith('/review') else ''}" href="./review">Metadaten</a>
+        <a class="{'active' if url.path=='/places' else ''}" href="./places">Orte nachtragen</a>
         <a class="{'active' if url.path=='/copy-plan' else ''}" href="./copy-plan">Kopierplan</a></nav><small>Lokale Auswertung</small></header>
         <main>{content}</main></html>'''.encode()
         self.send_response(200)
@@ -453,6 +496,7 @@ def main():
         server.media_root = args.media_root or source
         server.decisions = DecisionStore(args.decisions or args.db.with_name('review-decisions.sqlite'))
         server.plan = args.plan or args.db.with_name('copy-plan.sqlite')
+        server.places = Places(args.db, server.plan, args.ingress)
         server.csrf_token = secrets.token_urlsafe(32)
         server.ingress = args.ingress
         print(f'Albummer-ha ready on port {args.port}: {inventory[0][0]} files', flush=True)

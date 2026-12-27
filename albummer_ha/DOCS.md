@@ -23,3 +23,18 @@ Der Plan wird mit `python -m albummer_ha.copy_plan --inventory DATEI --plan DATE
 erstellt. Für Folgeimporte kann der Quellordner per `--source` angegeben werden.
 Verifizierte Ziele bleiben im Plan erhalten. Der SSH-Kopierlauf prüft jede Datei
 gegen Größe, Änderungszeit und SHA-256 und überschreibt vorhandene Ziele nicht.
+## Orte nachtragen
+
+Im Menü **Orte nachtragen** einen ursprünglichen Bildordner wählen. Die Ansicht zeigt die
+Fundstellen verifizierter Archivfotos. Einzelne Bilder oder alle Fotos ohne GPS im Ordner
+markieren. Die Auswahl bleibt beim Blättern erhalten. Bilder mit vorhandenen Koordinaten
+lassen sich als Referenz nutzen, auch aus einem anderen Ordner.
+
+Für einen Kartenpunkt zuerst **OpenStreetMap laden** wählen und in die Karte klicken.
+Nur die Kartenkacheln kommen vom Kartenanbieter. Die Auswahl per Referenzbild und die
+manuelle Koordinateneingabe funktionieren ohne Kartendienst. Die Genauigkeit angeben
+und **Ort für Auswahl speichern** wählen. Bytegleiche Fundstellen teilen eine Entscheidung.
+Die letzte Sammelzuweisung lässt sich in derselben Ansicht zurücknehmen.
+
+Albummer-ha speichert Koordinaten, Genauigkeit, Herkunft, verifizierten SHA-256 und Archivziel
+in der privaten Entscheidungsdatenbank. Die Übernahme in XMP ist ein eigener, späterer Schritt.

@@ -1,0 +1,15 @@
+nav{flex-wrap:wrap}
+#places select{max-width:100%;min-width:0}
+#places label{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap}
+#places .tools{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;margin:1rem 0}
+#places input[type=checkbox]{min-width:0;flex:none;accent-color:#23594c}
+#places .photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:.6rem}
+#places .tile{display:grid;position:relative;align-content:start;gap:.3rem;background:#fffefa;border:1px solid #becdc3;border-radius:6px;padding:.5rem;overflow-wrap:anywhere;cursor:pointer}
+#places .tile:has(:checked){outline:3px solid #28715c}
+#places .tile input{position:absolute;top:.5rem;left:.5rem;width:1.3rem;height:1.3rem}
+#places .tile img{width:100%;height:110px;object-fit:contain;background:#e8ebe4}
+#places article{margin-top:1rem}
+#places article label,#places article button{margin:.75rem 0}
+#places #map{height:330px;margin:.7rem 0}
+#places #reference-preview{max-width:100%;height:150px;object-fit:contain}
+#places button:disabled{opacity:.5;cursor:default}

@@ -55,11 +55,15 @@ class DecisionStore:
               method TEXT, evidence TEXT, action TEXT NOT NULL CHECK(action IN ('accepted','rejected','corrected')),
               value TEXT, decided_at TEXT DEFAULT CURRENT_TIMESTAMP)''')
             db.execute('CREATE INDEX IF NOT EXISTS decisions_lookup ON decisions(content_key,field,proposal_key,id)')
+            db.execute('''CREATE TABLE IF NOT EXISTS place_batches(
+                batch TEXT NOT NULL, decision_id INTEGER PRIMARY KEY, undone_at TEXT)''')
 
     def latest(self):
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute('''SELECT content_key,field,proposal_key,action,value,decided_at FROM decisions
-                WHERE id IN (SELECT max(id) FROM decisions GROUP BY content_key,field,proposal_key)''').fetchall()
+                WHERE id IN (SELECT max(id) FROM decisions WHERE id NOT IN
+                    (SELECT decision_id FROM place_batches WHERE undone_at IS NOT NULL)
+                    GROUP BY content_key,field,proposal_key)''').fetchall()
         return {(r[0],r[1],r[2]): r[3:] for r in rows}
 
     def save(self, row, proposal, action, correction):
