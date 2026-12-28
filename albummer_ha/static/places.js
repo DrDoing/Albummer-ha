@@ -9,12 +9,28 @@
   const preview = path => './preview?' + new URLSearchParams({path});
   const name = path => path.split('/').pop();
   const dateMode = () => el('mode').value === 'day';
+  const syncMode = () => el('mode').value === 'sync';
+  const gpsMode = () => el('mode').value === 'gps';
+  let pendingRequest = 0, reviewed = [];
+  function eligible(p) {
+    if (syncMode()) {
+      const field = el('sync-field').value;
+      return (field !== 'day' && p.gpsEdit) || (field !== 'gps' && p.dayEdit);
+    }
+    return dateMode() || !p.gps;
+  }
   let history = [], suggestedDay = '', historyRequest = 0;
   const visiblePhotos = () => photos.filter(p =>
-    (dateMode() || !el('missing').checked || !p.gps) &&
+    (!syncMode() || eligible(p)) && (!gpsMode() || !el('missing').checked || !p.gps) &&
     (!el('date-filter').value || Boolean(p.day) === (el('date-filter').value === 'present')));
 
   function updateCount() {
+    el('preview-sync').disabled = busy || !selected.size;
+    if (!busy && (reviewed.length || el('changes').childElementCount)) {
+      reviewed = [];
+      el('changes').replaceChildren();
+      el('apply-sync').hidden = true;
+    }
     el('count').textContent = photos.length + (photos.length === 1 ? ' Bild' : ' Bilder') + ' im Ordner · ' + selected.size + ' ausgewählt';
     const value = dateMode() ? el('day').value : el('coords').value.trim();
     el('save-hint').textContent = !selected.size ? 'Bitte oben mindestens ein Bild anhaken.' :
@@ -36,7 +52,7 @@
       img.src = preview(p.path);
       const check = document.createElement('input');
       check.type = 'checkbox';
-      check.disabled = !dateMode() && !!p.gps;
+      check.disabled = !eligible(p);
       check.checked = selected.has(p.path);
       check.onchange = () => {
         if (check.checked) selected.add(p.path);
@@ -96,12 +112,44 @@
     } catch { if (request === refRequest) el('message').textContent = 'Referenzordner konnte nicht geladen werden.'; }
   }
 
+  async function refreshFolders() {
+    const request = ++pendingRequest;
+    const filter = el('pending').value;
+    let pending = {};
+    if (filter) {
+      try {
+        const response = await fetch('./places-pending');
+        if (!response.ok) throw new Error();
+        pending = await response.json();
+      } catch {
+        el('message').textContent = 'Ordnerfilter konnte nicht geladen werden.';
+        return;
+      }
+    }
+    if (request !== pendingRequest) return;
+    const folder = el('folder');
+    const previous = folder.value;
+    const options = Array.from(el('ref-folder').options).filter(option => {
+      const flags = pending[option.value] || [];
+      return !filter || (filter === 'any' ? flags.length : flags.includes(filter));
+    });
+    folder.replaceChildren(...options.map(option => option.cloneNode(true)));
+    if (options.some(option => option.value === previous)) folder.value = previous;
+    folder.disabled = !options.length;
+    await loadFolder();
+  }
+  el('pending').onchange = refreshFolders;
+
   async function loadFolder() {
     const request = ++folderRequest;
     selected.clear();
     photos = [];
     page = 0;
     draw();
+    if (el('folder').disabled) {
+      el('count').textContent = 'Keine Ordner mit diesen offenen Aufgaben.';
+      return;
+    }
     const folder = el('folder').value;
     suggestedDay = '';
     for (const part of folder.split('/').reverse()) {
@@ -125,22 +173,84 @@
     } catch { if (request === folderRequest) el('message').textContent = 'Bildordner konnte nicht geladen werden.'; }
   }
 
+  let points;
+  function mark(point, title = '') {
+    mapPoint = point.lat.toFixed(6) + ', ' + point.lng.toFixed(6);
+    el('place-title').value = title;
+    if (marker) marker.setLatLng(point);
+    else marker = L.circleMarker(point, {radius: 8, color: '#b44120', fillOpacity: 0.9}).addTo(map);
+    marker.bringToFront();
+    locationChanged();
+  }
+  async function showPoints() {
+    if (!map) return;
+    points.clearLayers();
+    if (!el('show-points').checked) return;
+    try {
+      const response = await fetch('./places-history');
+      if (!response.ok) throw new Error();
+      const items = await response.json();
+      if (!el('show-points').checked) return;
+      points.clearLayers();
+      for (const item of items) {
+        const text = document.createElement('span');
+        text.textContent = [item.title, item.locality].filter(Boolean).join(' · ');
+        L.circleMarker(item.coords, {radius: 6, color: '#175548', fillOpacity: 0.8, bubblingMouseEvents: false})
+          .bindTooltip(text).on('click', () => mark(L.latLng(item.coords), item.title)).addTo(points);
+      }
+    } catch { el('search-status').textContent = 'Gespeicherte Orte konnten nicht geladen werden.'; }
+  }
+  el('show-points').onchange = showPoints;
   el('open-map').onclick = () => {
     el('map').hidden = false;
     el('open-map').hidden = true;
     map = L.map('map').setView([51, 10], 5);
+    points = L.layerGroup().addTo(map);
+    showPoints();
     L.tileLayer.wms('https://sgx.geodatenzentrum.de/wms_topplus_open', {
       layers: 'web', format: 'image/png', maxZoom: 19, referrerPolicy: 'no-referrer',
       attribution: 'Kartendarstellung: © <a href="https://www.bkg.bund.de">BKG</a> (' + new Date().getFullYear() +
         ') <a href="https://www.govdata.de/dl-de/by-2-0">dl-de/by-2-0</a> · <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_topplusopen.html">Datenquellen</a>'
     }).on('tileerror', () => { el('message').textContent = 'Kartenkachel nicht verfügbar. Referenzbild und Koordinateneingabe sind weiterhin möglich.'; }).addTo(map);
-    map.on('click', event => {
-      const point = event.latlng.wrap();
-      mapPoint = point.lat.toFixed(6) + ', ' + point.lng.toFixed(6);
-      if (marker) marker.setLatLng(event.latlng);
-      else marker = L.circleMarker(event.latlng, {radius: 7, color: '#173a34', fillOpacity: 0.8}).addTo(map);
-      locationChanged();
-    });
+    map.on('click', event => mark(event.latlng.wrap()));
+  };
+  el('matches').onchange = () => {
+    const [lon, lat] = JSON.parse(el('matches').value);
+    const point = L.latLng(lat, lon);
+    if (!map) el('open-map').click();
+    map.setView(point, 16);
+    mark(point);
+  };
+  el('address-form').onsubmit = async event => {
+    event.preventDefault();
+    const query = el('address').value.trim();
+    if (!query || el('search-address').disabled) return;
+    const matches = el('matches');
+    matches.hidden = true;
+    matches.replaceChildren();
+    el('search-address').disabled = true;
+    mapPoint = '';
+    if (marker) {
+      marker.remove();
+      marker = null;
+    }
+    locationChanged();
+    el('search-status').textContent = 'Adresse wird gesucht …';
+    try {
+      const params = new URLSearchParams({q: query, limit: 6, lang: 'de'});
+      const response = await fetch('https://photon.komoot.io/api/?' + params,
+        {referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12000)});
+      if (!response.ok) throw new Error();
+      for (const item of (await response.json()).features) {
+        const p = item.properties;
+        const label = [...new Set([p.name, p.street, p.housenumber, p.postcode, p.city, p.country].filter(Boolean))].join(' ');
+        matches.add(new Option(label, JSON.stringify(item.geometry.coordinates)));
+      }
+      matches.hidden = !matches.length;
+      el('search-status').textContent = matches.length ? 'Bitte Treffer und Kartenpunkt prüfen.' : 'Keine Treffer.';
+      if (matches.length) matches.onchange();
+    } catch { el('search-status').textContent = 'Adresssuche nicht erreichbar. Bitte direkt auf der Karte wählen.'; }
+    finally { el('search-address').disabled = false; }
   };
   el('coords').oninput = () => { manualPoint = el('coords').value; updateCount(); };
   async function loadHistory() {
@@ -172,6 +282,7 @@
       if (!response.ok) throw new Error();
       el('message').textContent = 'Ortstitel gespeichert.';
       await loadHistory();
+      showPoints();
     } catch { el('message').textContent = 'Ortstitel konnte nicht gespeichert werden.'; }
   };
   el('source').onchange = () => {
@@ -186,8 +297,17 @@
   function filterChanged() { selected.clear(); page = 0; draw(); }
   el('date-filter').onchange = el('missing').onchange = filterChanged;
   el('mode').onchange = () => {
-    el('gps-filter').hidden = el('gps-editor').hidden = dateMode();
+    el('gps-filter').hidden = el('gps-editor').hidden = !gpsMode();
+    el('sync-editor').hidden = !syncMode();
+    el('save').hidden = el('save-hint').hidden = syncMode();
+    el('pending').disabled = syncMode();
+    if (syncMode() && el('pending').value) {
+      el('pending').value = '';
+      refreshFolders();
+    }
+    if (gpsMode() && map) map.invalidateSize();
     el('date-editor').hidden = !dateMode();
+    if (syncMode()) el('date-filter').value = '';
     el('all').textContent = 'Alle passenden Bilder auswählen';
     el('save').textContent = dateMode() ? 'Datum für Auswahl speichern' : 'Ort für Auswahl speichern';
     filterChanged();
@@ -195,7 +315,7 @@
   el('day').oninput = updateCount;
   el('prev').onclick = () => { page--; draw(); };
   el('next').onclick = () => { page++; draw(); };
-  el('all').onclick = () => { for (const p of visiblePhotos()) if (dateMode() || !p.gps) selected.add(p.path); draw(); };
+  el('all').onclick = () => { for (const p of visiblePhotos()) if (eligible(p)) selected.add(p.path); draw(); };
   el('none').onclick = () => { selected.clear(); draw(); };
   el('save').onclick = async () => {
     busy = true;
@@ -216,7 +336,8 @@
       }
       const label = fields.field === 'day' ? ' Datumszuweisungen' : ' Ortszuweisungen';
       el('message').textContent = result.saved + label + ' gespeichert · ' + result.skipped + ' übersprungen.';
-      if (el('folder').value === fields.folder) await loadFolder();
+      if (el('folder').value === fields.folder) await refreshFolders();
+      showPoints();
     } catch { el('message').textContent = 'Speichern fehlgeschlagen. Bitte Auswahl und Koordinaten prüfen.'; }
     finally { busy = false; updateCount(); }
   };
@@ -230,10 +351,59 @@
       const result = await response.json();
       el('message').textContent = result.undone + ' Zuweisungen zurückgenommen.';
       el('undo').hidden = true;
-      await loadFolder();
+      await refreshFolders();
+      showPoints();
     } catch { el('message').textContent = 'Zurücknehmen fehlgeschlagen.'; }
     finally { el('undo').disabled = false; }
   };
+  el('zone').oninput = updateCount;
+  el('sync-field').onchange = () => {
+    el('zone-row').hidden = el('sync-field').value === 'gps';
+    filterChanged();
+  };
+  async function sync(apply) {
+    if (busy) return;
+    const jobs = apply ? reviewed : [...selected].map(path => ({
+      path, field: el('sync-field').value, zone: el('zone').value.trim()
+    }));
+    if (apply && !confirm('Änderungen für ' + jobs.length + ' Bilder in Immich speichern?')) return;
+    reviewed = [];
+    busy = true;
+    el('changes').replaceChildren();
+    el('apply-sync').hidden = true;
+    const controls = Array.from(el('places').querySelectorAll('button,input,select')).filter(c => !c.disabled);
+    for (const control of controls) control.disabled = true;
+    try {
+      for (const job of jobs) {
+        const line = document.createElement('p');
+        line.textContent = name(job.path) + ' · ';
+        el('changes').append(line);
+        const response = await fetch(apply ? './immich-apply' : './immich-preview', {
+          method: 'POST', headers: {'Content-Type': 'application/json', 'X-Albummer-Token': el('places').dataset.token},
+          body: JSON.stringify(job)});
+        const result = await response.json();
+        line.textContent += result.message;
+        if (!response.ok) {
+          line.textContent += ' Vorgang angehalten.';
+          break;
+        }
+        if (result.signature) {
+          if (reviewed.some(item => item.signature === result.signature)) {
+            line.textContent += ' · Gleiches Archivbild, wird einmal übernommen.';
+          } else {
+            reviewed.push({...job, signature: result.signature});
+          }
+        }
+      }
+      el('apply-sync').hidden = !reviewed.length;
+    } catch { el('message').textContent = 'Übertragung unterbrochen. Bitte erneut prüfen.'; }
+    finally {
+      busy = false;
+      for (const control of controls) control.disabled = false;
+    }
+  }
+  el('preview-sync').onclick = () => sync(false);
+  el('apply-sync').onclick = () => sync(true);
   el('ref-folder').replaceChildren(...Array.from(el('folder').options, option => option.cloneNode(true)));
   loadFolder();
 })();

@@ -1,5 +1,6 @@
 """Local read-only browser for an Albummer-ha analysis snapshot."""
 import argparse
+import http.client
 import json
 import secrets
 import subprocess
@@ -11,11 +12,13 @@ from pathlib import Path
 import sqlite3
 from urllib.parse import parse_qs, urlencode, urlsplit
 try:
+    from .immich_sync import transfer, SyncError
     from .places import Places
     from .review_store import DecisionStore, proposal_key
     from .previews import preview
     from .copy_plan import render as render_plan
 except ImportError:
+    from immich_sync import transfer, SyncError
     from places import Places
     from review_store import DecisionStore, proposal_key
     from previews import preview
@@ -362,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         route = urlsplit(self.path).path
-        if route in ('/places-save', '/places-undo', '/places-title'):
+        if route in ('/places-save', '/places-undo', '/places-title', '/immich-preview', '/immich-apply'):
             if self.headers.get('X-Albummer-Token') != self.server.csrf_token:
                 self.send_error(403)
                 return
@@ -371,12 +374,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < length <= 4194304:
                     raise ValueError('Auswahl zu groß oder leer.')
                 fields = json.loads(self.rfile.read(length))
-                if route == '/places-title':
+                if route.startswith('/immich-'):
+                    result = transfer(self.server, fields, route == '/immich-apply')
+                elif route == '/places-title':
                     result = self.server.places.rename(fields, self.server.decisions)
                 elif route == '/places-undo':
                     result = self.server.places.undo(fields['batch'], self.server.decisions)
                 else:
                     result = self.server.places.assign(fields, self.server.decisions)
+            except SyncError as error:
+                self.reply(json.dumps(dict(message=str(error))).encode(), 'application/json', 409)
+                return
+            except (OSError, http.client.HTTPException):
+                self.reply(b'{"message":"Verbindung fehlgeschlagen. Stand erneut pruefen."}', 'application/json', 502)
+                return
             except (TypeError, KeyError, ValueError, AttributeError):
                 self.reply(b'Ungueltige Auswahl oder Koordinaten.', 'text/plain', 400)
                 return
@@ -410,6 +421,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlsplit(self.path)
         params = parse_qs(url.query)
+        if url.path == '/places-pending':
+            rows = self.server.places.pending(self.server.decisions)
+            self.reply(json.dumps(rows).encode(), 'application/json')
+            return
         if url.path == '/places-history':
             rows = self.server.places.history(self.server.decisions)
             self.reply(json.dumps(rows).encode(), 'application/json')

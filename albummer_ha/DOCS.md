@@ -50,3 +50,30 @@ Der Filter **Nur mit Datum** blendet undatierte Bilder aus. **Nur ohne Datum** z
 die Lücken. Ein gültiger Ordnername im Format JJJJMMTT liefert einen Vorschlag,
 auch in Unterordnern. Den Kalendertag prüfen oder ändern, Bilder markieren und
 **Datum für Auswahl speichern** wählen. Die Korrektur speichert nur den Tag.
+
+Mit **Ordner anzeigen** lassen sich Ordner mit fehlendem Ort, fehlendem Datum,
+mindestens einer Lücke oder beiden Lücken am selben Bild auswählen. Nach dem
+Speichern und Zurücknehmen berechnet die App die Liste erneut.
+
+Die Adresssuche sendet den Suchtext beim Absenden an [Photon](https://photon.komoot.io/).
+Bitte nur für gelegentliche Einzelabfragen verwenden. Den Treffer prüfen und bei
+Bedarf einen anderen Treffer wählen. Grüne Punkte zeigen gespeicherte Orte.
+Ein Klick darauf setzt den ausgewählten Kartenpunkt.
+
+## Änderungen an Immich übertragen
+
+Im privaten App-Konfigurationsordner neben dem Kopierplan eine Datei
+`immich.json` mit den Feldern `server` (HTTPS-Basisadresse ohne /api),
+`archive` (absoluter Immich-Pfad zum Ordner oberhalb von Medien) und
+`key` (Immich-API-Schlüssel mit asset.read und für die Übernahme asset.update)
+bereitstellen. Bei selbstsigniertem TLS im Feld `sha256` den unabhängig
+geprüften SHA-256-Fingerabdruck des Serverzertifikats eintragen.
+
+Unter **In Immich übernehmen** Feld und Fotos auswählen. **Änderungen prüfen**
+vergleicht gespeicherte Entscheidungen mit dem Bild am exakten Archivpfad.
+Bei fehlender Zeitzone für die Datumsübernahme eine passende Zone wie
+`Europe/Berlin` angeben. Die vorhandene Immich-Uhrzeit bleibt die Grundlage.
+Nach Bestätigung sendet die App die angezeigten Änderungen einzeln an Immich.
+Bei Abbruch erneut prüfen. Bereits übereinstimmende Werte werden übersprungen.
+Eine lokale Rücknahme wirkt nur im Albummer-Katalog. Immich kann XMP-Dateien
+aktualisieren, sofern die Bibliothek dafür eingerichtet ist.

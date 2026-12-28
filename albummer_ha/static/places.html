@@ -2,7 +2,12 @@
 <link rel="stylesheet" href="./places.css">
 <section id="places" data-token="{token}">
   <h1>Ort und Datum bearbeiten</h1>
-  <label>Bearbeiten <select id="mode"><option value="gps">Ort</option><option value="day">Aufnahmedatum</option></select></label>
+  <label>Bearbeiten <select id="mode"><option value="gps">Ort</option><option value="day">Aufnahmedatum</option><option value="sync">In Immich übernehmen</option></select></label>
+  <label>Ordner anzeigen <select id="pending">
+    <option value="">Alle Ordner</option><option value="any">GPS oder Datum fehlt</option>
+    <option value="gps">GPS fehlt</option><option value="day">Datum fehlt</option>
+    <option value="both">GPS und Datum fehlen am selben Bild</option>
+  </select></label>
   <label>Bildordner <select id="folder">{folders}</select></label>
   <div class="tools">
     <label id="gps-filter"><input id="missing" type="checkbox" checked> Nur ohne GPS</label>
@@ -22,6 +27,14 @@
       <p>Nächstgelegener erfasster Ort und Entfernung laut <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
     </div>
     <div id="map-panel">
+      <form id="address-form">
+        <input id="address" aria-label="Adresse" placeholder="Straße, Hausnummer, Ort" required maxlength="200">
+        <button id="search-address">Suchen</button>
+      </form>
+      <small>Die Suche sendet die eingegebene Adresse an Photon von komoot. © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-Mitwirkende</a></small>
+      <p id="search-status" role="status"></p>
+      <select id="matches" aria-label="Suchergebnisse" hidden></select>
+      <label><input id="show-points" type="checkbox" checked> Gespeicherte Orte anzeigen</label>
       <button id="open-map">Karte laden</button>
       <small>Der Kartenausschnitt wird vom Bundesamt für Kartographie und Geodäsie geladen.</small>
       <div id="map" hidden aria-label="Ort auf der Karte auswählen"></div>
@@ -40,6 +53,15 @@
       <h2>Gemeinsames Aufnahmedatum</h2>
       <label>Kalendertag <input type="date" id="day"></label>
       <p id="folder-hint"></p>
+    </div>
+    <div id="sync-editor" hidden>
+      <h2>Gespeicherte Änderungen für Immich</h2>
+      <label>Übernehmen <select id="sync-field"><option value="gps">Nur Ort</option><option value="day">Nur Datum</option><option value="both">Ort und Datum</option></select></label>
+      <label id="zone-row" hidden>Bei fehlender Zeitzone <input id="zone" placeholder="z. B. Europe/Berlin"></label>
+      <p>Die Datumskorrektur behält die in Immich angezeigte Uhrzeit bei. Immich kann XMP-Begleitdateien aktualisieren.</p>
+      <button id="preview-sync" disabled>Änderungen prüfen</button>
+      <div id="changes" aria-live="polite"></div>
+      <button id="apply-sync" hidden>Geprüfte Änderungen in Immich speichern</button>
     </div>
     <button id="save" aria-describedby="save-hint" disabled>Ort für Auswahl speichern</button>
     <span id="save-hint" role="status"></span>

@@ -4,6 +4,8 @@ from dataclasses import replace
 from unittest.mock import patch
 import tempfile
 import unittest
+from types import SimpleNamespace
+from albummer_ha.immich_sync import transfer, SyncError
 from pathlib import Path
 
 from albummer_ha.places import Photo, Places
@@ -71,3 +73,40 @@ class FolderPlacesTest(unittest.TestCase):
         self.places.rename(dict(coordinates='49,7', title='Zuhause'), self.store)
         self.assertEqual(self.places.history(self.store), [
             dict(title='Zuhause', coords=[49, 7], locality=lookup.return_value)])
+
+    def test_pending_tracks_undo(self):
+        self.assertIn('both', self.places.pending(self.store)['trip'])
+        batch = self.places.assign(self.fields, self.store)['batch']
+        self.assertEqual(self.places.pending(self.store)['trip'], ['day'])
+        self.places.assign(dict(self.fields, field='day', day='2001-12-25', source='input'), self.store)
+        self.assertEqual(self.places.pending(self.store)['trip'], [])
+        self.places.undo(batch, self.store)
+        self.assertEqual(self.places.pending(self.store)['trip'], ['gps'])
+
+    @patch('albummer_ha.immich_sync.Immich')
+    def test_sync_preview_recheck_and_field_selection(self, api):
+        self.places.assign(self.fields, self.store)
+        self.places.assign(dict(self.fields, field='day', day='2001-12-25', source='input'), self.store)
+        server = SimpleNamespace(places=self.places, decisions=self.store, csrf_token='test',
+                                 plan=self.store.path)
+        client = api.return_value
+        asset = dict(id='12345678-1234-4234-8234-123456789abc', originalPath='/archive/Medien/trip/a.jpg',
+                     updatedAt='v1', localDateTime='2000-01-02T13:14:15.000Z')
+        client.find.return_value = asset
+        fields = dict(path='trip/a.jpg', field='day')
+        with self.assertRaises(SyncError):
+            transfer(server, fields, False)
+        fields['zone'] = '+01:00'
+        fields['signature'] = transfer(server, fields, False)['signature']
+        asset['updatedAt'] = 'v2'
+        with self.assertRaises(SyncError):
+            transfer(server, fields, True)
+        client.request.assert_not_called()
+        fields['signature'] = transfer(server, fields, False)['signature']
+        transfer(server, fields, True)
+        client.request.assert_called_once_with('PUT', 'assets/'+asset['id'],
+                                               {'dateTimeOriginal': '2001-12-25T13:14:15+01:00'})
+        fields['field'] = 'gps'
+        fields['signature'] = transfer(server, fields, False)['signature']
+        transfer(server, fields, True)
+        self.assertEqual(client.request.call_args.args[2], dict(latitude=49, longitude=7))

@@ -65,8 +65,32 @@ class Places:
             saved = self.saved(db)
             days = self.saved(db, 'day', 'time')
         return [{'path': path, 'gps': photo.gps or saved.get(photo.content_key),
+                 'gpsEdit': photo.content_key in saved and not photo.gps,
+                 'dayEdit': photo.content_key in days,
                  'day': (days.get(photo.content_key) or photo.captured or '')[:10]}
                 for path in self.folders.get(folder, ()) for photo in (self.photos[path],)]
+
+    def pending(self, store):
+        with closing(sqlite3.connect(store.path)) as db:
+            db.execute('BEGIN')
+            gps = self.saved(db)
+            days = self.saved(db, 'day', 'time')
+        result = {}
+        for folder, paths in self.folders.items():
+            flags = set()
+            for path in paths:
+                photo = self.photos[path]
+                missing_gps = not photo.gps and photo.content_key not in gps
+                missing_day = not photo.captured and photo.content_key not in days
+                if missing_gps:
+                    flags.add('gps')
+                if missing_day:
+                    flags.add('day')
+                if missing_gps and missing_day:
+                    flags.add('both')
+                    break
+            result[folder] = sorted(flags)
+        return result
 
     @staticmethod
     def history(store):
