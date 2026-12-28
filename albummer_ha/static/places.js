@@ -43,7 +43,10 @@
     const pages = Math.max(1, Math.ceil(visible.length / perPage));
     page = Math.min(page, pages - 1);
     el('photos').replaceChildren();
-    for (const p of visible.slice(page * perPage, (page + 1) * perPage)) {
+    const currentPage = visible.slice(page * perPage, (page + 1) * perPage);
+    el('select-page').disabled = !currentPage.some(eligible);
+    el('select-page').onclick = () => selectPhotos(currentPage);
+    for (const p of currentPage) {
       const tile = document.createElement('label');
       tile.className = 'tile';
       const img = document.createElement('img');
@@ -315,7 +318,13 @@
   el('day').oninput = updateCount;
   el('prev').onclick = () => { page--; draw(); };
   el('next').onclick = () => { page++; draw(); };
-  el('all').onclick = () => { for (const p of visiblePhotos()) if (eligible(p)) selected.add(p.path); draw(); };
+  function selectPhotos(items) {
+    for (const photo of items) {
+      if (eligible(photo)) selected.add(photo.path);
+    }
+    draw();
+  }
+  el('all').onclick = () => selectPhotos(visiblePhotos());
   el('none').onclick = () => { selected.clear(); draw(); };
   el('save').onclick = async () => {
     busy = true;
